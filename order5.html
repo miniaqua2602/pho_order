@@ -1,0 +1,360 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Order Quầy Phở - Dễ Dùng</title>
+<style>
+  body {
+    font-family: Arial, sans-serif;
+    background: #eef1f5;
+    margin: 0;
+    padding: 12px;
+    color: #1f2937;
+  }
+  .card {
+    background: #ffffff;
+    border-radius: 14px;
+    padding: 14px;
+    box-shadow: 0 4px 14px rgba(0,0,0,0.08);
+    max-width: 720px;
+    margin: 0 auto 14px;
+  }
+  .status-bar {
+    background: #dcfce7;
+    color: #14532d;
+    padding: 12px 14px;
+    border-radius: 10px;
+    font-weight: bold;
+    font-size: 16px;
+    line-height: 1.4;
+    margin-bottom: 12px;
+  }
+  .status-bar.paused {
+    background: #fef3c7;
+    color: #78350f;
+  }
+  .btn-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 10px;
+  }
+  button {
+    border: none;
+    border-radius: 10px;
+    padding: 14px 12px;
+    font-size: 16px;
+    font-weight: bold;
+    color: #fff;
+    cursor: pointer;
+  }
+  .btn-up { background: #1d4ed8; }
+  .btn-mic { background: #0f766e; }
+  .btn-mic.active { background: #dc2626; }
+  .btn-clear {
+    width: 100%;
+    background: #64748b;
+    margin-bottom: 14px;
+  }
+  .label-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    font-size: 13px;
+    font-weight: bold;
+    margin-bottom: 8px;
+  }
+  .live-tag {
+    color: #ea580c;
+    text-transform: uppercase;
+  }
+  #orderText {
+    width: 100%;
+    box-sizing: border-box;
+    min-height: 150px;
+    padding: 14px;
+    font-size: 22px;
+    line-height: 1.45;
+    border: 2px solid #f59e0b;
+    border-radius: 12px;
+    background: #fffbeb;
+    color: #111827;
+    resize: vertical;
+  }
+  .note-preview {
+    margin-top: 10px;
+    padding: 12px;
+    border-radius: 10px;
+    border: 1px dashed #cbd5e1;
+    background: #f8fafc;
+    font-size: 17px;
+    line-height: 1.4;
+  }
+  .hot-note {
+    color: #dc2626;
+    font-weight: bold;
+  }
+  .order-item {
+    background: #ffffff;
+    border-radius: 12px;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+    border-left: 5px solid #1d4ed8;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+  }
+  .order-time {
+    font-size: 12px;
+    color: #6b7280;
+    margin-bottom: 4px;
+  }
+  .order-content {
+    font-size: 19px;
+    line-height: 1.4;
+    margin-bottom: 8px;
+  }
+  .item-actions {
+    display: flex;
+    gap: 8px;
+  }
+  .btn-small {
+    padding: 8px 12px;
+    font-size: 13px;
+    border-radius: 8px;
+  }
+  .btn-edit { background: #d97706; }
+  .btn-del { background: #991b1b; }
+</style>
+</head>
+<body>
+
+<div class="card">
+  <div id="statusBar" class="status-bar paused">
+    🎤 MIC ĐANG TẮT — Bấm MỞ MIC để đọc món, nói xong bấm LÊN ĐƠN là tự tắt mic
+  </div>
+
+  <div class="btn-row">
+    <button id="btnSend" class="btn-up" onclick="pushOrder()">✅ LÊN ĐƠN</button>
+    <button id="btnMic" class="btn-mic" onclick="toggleMic()">🎤 MỞ MIC ĐỌC MÓN</button>
+  </div>
+  <button class="btn-clear" onclick="clearBox()">🗑️ XÓA Ô</button>
+
+  <div class="label-row">
+    <span>CHỮ NHẬN DIỆN (CHẠM VÀO ĐỂ SỬA NGAY):</span>
+    <span id="liveTag" class="live-tag">• ĐÃ TẮT MIC</span>
+  </div>
+
+  <textarea id="orderText" placeholder="Bấm MỞ MIC ĐỌC MÓN, hoặc chạm vào đây gõ/dùng mic bàn phím..."></textarea>
+
+  <div class="note-preview">
+    Xem trước ghi chú nổi bật: <span id="notePreview">...</span>
+  </div>
+</div>
+
+<div id="ordersList" class="card"></div>
+
+<script>
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let recognition = null;
+  let isListening = false;
+  let manualPause = true;
+  let finalTranscript = "";
+  let editingId = null;
+  let orders = [];
+
+  const statusBar = document.getElementById("statusBar");
+  const btnMic = document.getElementById("btnMic");
+  const liveTag = document.getElementById("liveTag");
+  const orderText = document.getElementById("orderText");
+  const notePreview = document.getElementById("notePreview");
+  const ordersList = document.getElementById("ordersList");
+
+  const keywords = [
+    "không hành", "ít hành", "nhiều hành", "không giá", "trụng giá",
+    "không mỡ", "nạc", "gầu", "tái", "chín", "nạm", "bắp", "gân",
+    "thêm thịt", "thêm trứng", "quẩy", "mang về", "tô lớn", "tô nhỏ",
+    "bát lớn", "bát nhỏ", "không rau", "ít nước", "nhiều nước"
+  ];
+
+  function highlightText(raw) {
+    if (!raw.trim()) return "...";
+    let safe = raw.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    keywords.forEach(kw => {
+      const esc = kw.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const re = new RegExp(esc, "gi");
+      safe = safe.replace(re, match => `<span class="hot-note">${match}</span>`);
+    });
+    return safe;
+  }
+
+  function autoResizeTextarea() {
+    orderText.style.height = "auto";
+    orderText.style.height = Math.max(150, orderText.scrollHeight) + "px";
+    notePreview.innerHTML = highlightText(orderText.value);
+  }
+
+  function setMicUI(active, textHint) {
+    isListening = active;
+    if (active) {
+      statusBar.className = "status-bar";
+      statusBar.textContent = textHint || "🎤 ĐANG NGHE — Đọc xong bấm LÊN ĐƠN để lưu và tự tắt mic";
+      btnMic.className = "btn-mic active";
+      btnMic.textContent = "⏹️ TẮT MIC NGAY";
+      liveTag.textContent = "• ĐANG NGHE";
+    } else {
+      statusBar.className = "status-bar paused";
+      statusBar.textContent = textHint || "🎤 MIC ĐANG TẮT — Bấm MỞ MIC ĐỌC MÓN để bắt đầu đơn";
+      btnMic.className = "btn-mic";
+      btnMic.textContent = "🎤 MỞ MIC ĐỌC MÓN";
+      liveTag.textContent = "• ĐÃ TẮT MIC";
+    }
+  }
+
+  function startRecognition() {
+    if (!SpeechRecognition) {
+      setMicUI(false, "⚠️ Trình duyệt không hỗ trợ Web Speech — chạm vào ô và bấm mic trên bàn phím");
+      return;
+    }
+    if (!recognition) {
+      recognition = new SpeechRecognition();
+      recognition.lang = "vi-VN";
+      recognition.continuous = true;
+      recognition.interimResults = true;
+
+      recognition.onresult = (event) => {
+        let interim = "";
+        for (let i = event.resultIndex; i < event.results.length; i++) {
+          const transcript = event.results[i][0].transcript;
+          if (event.results[i].isFinal) {
+            finalTranscript += (finalTranscript ? " " : "") + transcript.trim();
+          } else {
+            interim += transcript;
+          }
+        }
+        orderText.value = (finalTranscript + (interim ? " " + interim : "")).trim();
+        autoResizeTextarea();
+      };
+
+      recognition.onend = () => {
+        if (!manualPause) {
+          try {
+            recognition.start();
+            setMicUI(true);
+          } catch (e) {
+            setMicUI(false);
+          }
+        } else {
+          setMicUI(false);
+        }
+      };
+
+      recognition.onerror = () => {
+        setMicUI(false, "🎤 MIC ĐÃ TẮT — Bấm MỞ MIC ĐỌC MÓN khi cần đọc lại");
+      };
+    }
+
+    manualPause = false;
+    try {
+      recognition.start();
+      setMicUI(true);
+    } catch (e) {
+      setMicUI(true);
+    }
+  }
+
+  function stopRecognition(reasonMsg) {
+    manualPause = true;
+    if (recognition) {
+      try { recognition.stop(); } catch (e) {}
+    }
+    setMicUI(false, reasonMsg);
+  }
+
+  function toggleMic() {
+    if (isListening) {
+      stopRecognition("🎤 MIC ĐÃ TẮT — Kiểm tra hoặc sửa chữ rồi bấm LÊN ĐƠN");
+    } else {
+      finalTranscript = orderText.value.trim();
+      startRecognition();
+    }
+  }
+
+  orderText.addEventListener("focus", () => {
+    stopRecognition("✏️ ĐANG SỬA CHỮ — Mic đã tắt để tránh lẫn tiếng, sửa xong bấm LÊN ĐƠN");
+  });
+
+  orderText.addEventListener("input", () => {
+    finalTranscript = orderText.value;
+    autoResizeTextarea();
+  });
+
+  function clearBox() {
+    orderText.value = "";
+    finalTranscript = "";
+    editingId = null;
+    autoResizeTextarea();
+    stopRecognition("🗑️ ĐÃ XÓA Ô — Bấm MỞ MIC ĐỌC MÓN để đọc đơn mới");
+  }
+
+  function renderOrders() {
+    if (orders.length === 0) {
+      ordersList.innerHTML = "<div style='color:#6b7280;font-size:15px;'>Chưa có đơn nào được lên.</div>";
+      return;
+    }
+    ordersList.innerHTML = orders.map(o => `
+      <div class="order-item">
+        <div class="order-time">Đơn #${o.num} • ${o.time}</div>
+        <div class="order-content">${highlightText(o.text)}</div>
+        <div class="item-actions">
+          <button class="btn-small btn-edit" onclick="editOrder(${o.id})">✏️ SỬA</button>
+          <button class="btn-small btn-del" onclick="deleteOrder(${o.id})">✖ XÓA</button>
+        </div>
+      </div>
+    `).join("");
+  }
+
+  function pushOrder() {
+    const text = orderText.value.trim();
+    if (!text) return;
+
+    if (editingId !== null) {
+      const target = orders.find(item => item.id === editingId);
+      if (target) target.text = text;
+      editingId = null;
+    } else {
+      orders.unshift({
+        id: Date.now(),
+        num: orders.length + 1,
+        time: new Date().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" }),
+        text
+      });
+    }
+
+    orderText.value = "";
+    finalTranscript = "";
+    autoResizeTextarea();
+    renderOrders();
+    stopRecognition("✅ ĐÃ LÊN ĐƠN & TẮT MIC — Bấm MỞ MIC ĐỌC MÓN để thu đơn tiếp");
+  }
+
+  function editOrder(id) {
+    const target = orders.find(item => item.id === id);
+    if (!target) return;
+    stopRecognition("✏️ ĐANG SỬA LẠI ĐƠN — Chỉnh chữ xong bấm LÊN ĐƠN để lưu");
+    editingId = id;
+    orderText.value = target.text;
+    finalTranscript = target.text;
+    autoResizeTextarea();
+    orderText.focus();
+  }
+
+  function deleteOrder(id) {
+    orders = orders.filter(item => item.id !== id);
+    renderOrders();
+  }
+
+  renderOrders();
+  setMicUI(false);
+</script>
+</body>
+</html>
